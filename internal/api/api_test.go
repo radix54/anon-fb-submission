@@ -182,9 +182,12 @@ func newService(t testing.TB, rd *testRound) *testService {
 		keys:    map[uuid.UUID]RoundKey{rd.rid: {Nonce: sealed[:wrap.NonceSize], Wrapped: sealed[wrap.NonceSize:]}},
 		digests: map[string]bool{},
 	}}
-	Register(s.mux, s.store, kM)
+	Register(s.mux, s.store, kM, testLimit)
 	return s
 }
+
+// testLimit is the default SUBMIT_MAX_BYTES.
+const testLimit = 64_000
 
 // post submits b to round rid and returns the recorder.
 func (s *testService) post(rid string, b []byte) *httptest.ResponseRecorder {
@@ -321,7 +324,7 @@ func TestSubmitRacingTheClose(t *testing.T) {
 	rd := newRound(t, 5)
 	s := newService(t, rd)
 	s.mux = http.NewServeMux()
-	Register(s.mux, closingStore{s.store}, s.kM)
+	Register(s.mux, closingStore{s.store}, s.kM, testLimit)
 	c, sigma := rd.valid(t, 0)
 	s.wantError(t, s.submit(t, c, sigma), http.StatusConflict, protocol.CodeRoundNotOpen)
 }
@@ -358,11 +361,33 @@ func TestSubmitRefusesBadBody(t *testing.T) {
 		{"not JSON", "{", http.StatusBadRequest, protocol.CodeBadRequest},
 		{"unknown member", strings.Replace(good, "{", `{"sub":"alice",`, 1), http.StatusBadRequest, protocol.CodeBadRequest},
 		{"not base64", `{"c":"!!","sigma":""}`, http.StatusBadRequest, protocol.CodeBadRequest},
-		{"over 64,000 bytes", `{"c":"` + strings.Repeat("A", BodyLimit) + `"}`, http.StatusRequestEntityTooLarge, protocol.CodeInvalidSize},
+		{"over 64,000 bytes", `{"c":"` + strings.Repeat("A", testLimit) + `"}`, http.StatusRequestEntityTooLarge, protocol.CodeInvalidSize},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s.wantError(t, s.post(rd.rid.String(), []byte(tc.body)), tc.status, tc.code)
 		})
+	}
+}
+
+// TestSubmitLargestRings checks the default limit against real submissions
+// (PLAN 34): rings of R_MAX = 1000 and of 1382 members go through, and a ring
+// of 1383 members no longer fits 64000 bytes.
+func TestSubmitLargestRings(t *testing.T) {
+	if testing.Short() {
+		t.Skip("signs over rings of 1000 and more")
+	}
+	for _, tc := range []struct {
+		n      int
+		status int
+	}{{1000, http.StatusAccepted}, {1382, http.StatusAccepted}, {1383, http.StatusRequestEntityTooLarge}} {
+		s := newService(t, newRound(t, tc.n))
+		c, sigma := s.round.valid(t, tc.n-1)
+		if got := len(body(t, c, sigma)); got != protocol.SubmitRequestSize(tc.n) {
+			t.Fatalf("ring of %d: body is %d bytes, SubmitRequestSize says %d", tc.n, got, protocol.SubmitRequestSize(tc.n))
+		}
+		if rec := s.submit(t, c, sigma); rec.Code != tc.status {
+			t.Errorf("ring of %d: status = %d, want %d", tc.n, rec.Code, tc.status)
+		}
 	}
 }
 
@@ -470,7 +495,7 @@ func TestSubmitWithTheWrongKM(t *testing.T) {
 	rd := newRound(t, 5)
 	s := newService(t, rd)
 	s.mux = http.NewServeMux()
-	Register(s.mux, s.store, randomBytes(t, wrap.KeySize))
+	Register(s.mux, s.store, randomBytes(t, wrap.KeySize), testLimit)
 	c, sigma := rd.valid(t, 0)
 	if rec := s.submit(t, c, sigma); rec.Code != http.StatusInternalServerError || len(s.store.staged) != 0 {
 		t.Fatalf("status = %d, %d staged", rec.Code, len(s.store.staged))

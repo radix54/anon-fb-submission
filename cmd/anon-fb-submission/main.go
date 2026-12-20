@@ -52,7 +52,7 @@ func run() error {
 	defer pool.Close()
 
 	mux := http.NewServeMux()
-	api.Register(mux, store.New(pool), kM)
+	api.Register(mux, store.New(pool), kM, cfg.SubmitMaxBytes)
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return err

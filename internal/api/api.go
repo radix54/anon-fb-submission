@@ -18,10 +18,6 @@ import (
 	"github.com/radix54/crypto-lrs/lsag"
 )
 
-// BodyLimit is the largest request body, the same as Caddy's max_size 64KB
-// on this route (Caddy counts 1000 bytes to the KB).
-const BodyLimit = 64_000
-
 var (
 	// ErrNotOpen means the round is unknown, not open by the database clock,
 	// or closing: its round key is gone.
@@ -66,15 +62,18 @@ type Store interface {
 	Stage(ctx context.Context, rec Record) error
 }
 
-// handler holds what the route needs. kM is k_M, wrap.KeySize bytes.
+// handler holds what the route needs. kM is k_M, wrap.KeySize bytes; limit
+// is the largest request body, SUBMIT_MAX_BYTES, the same as Caddy's.
 type handler struct {
 	store Store
 	kM    []byte
+	limit int64
 }
 
-// Register adds the service's routes to mux.
-func Register(mux *http.ServeMux, store Store, kM []byte) {
-	h := &handler{store: store, kM: kM}
+// Register adds the service's routes to mux. limit is the largest submit
+// body in bytes.
+func Register(mux *http.ServeMux, store Store, kM []byte, limit int) {
+	h := &handler{store: store, kM: kM, limit: int64(limit)}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -93,7 +92,7 @@ func (h *handler) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req protocol.SubmitRequest
-	if err := httpx.DecodeJSON(w, r, BodyLimit, &req); err != nil {
+	if err := httpx.DecodeJSON(w, r, h.limit, &req); err != nil {
 		httpx.WriteDecodeError(w, err)
 		return
 	}
