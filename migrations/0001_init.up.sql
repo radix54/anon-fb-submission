@@ -1,5 +1,7 @@
 -- Schema submissions is owned by submit_svc. No column here holds a time,
 -- and ids are random UUIDv4 (never v7), so arrival order is not stored (SR9).
+-- tally-worker inserts the wrapped k_eph when it opens a round and deletes it
+-- at close (D11). submission-service only reads it.
 CREATE TABLE submissions.round_keys (
     rid            uuid  PRIMARY KEY,
     nonce          bytea NOT NULL,

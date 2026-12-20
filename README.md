@@ -2,10 +2,10 @@
 
 # anon-fb-submission
 
-Anonymous intake: verifies (c, sigma) without any credential, seals it under k_eph and stages it (SR8, SR9).
+Anonymous intake: verifies (c, sigma) without any credential, seals it under the round's k_eph (made by tally-worker when the round opened, D11) and stages it (SR8, SR9).
 
 Part of the anonymous feedback system (anon-fb). See the architecture and
-crypto protocol spec for the design; decision numbers (D1-D20) refer to it.
+crypto protocol spec for the design; decision numbers (D1-D27) refer to it.
 
 
     ## Rules
