@@ -7,13 +7,59 @@ Anonymous intake: verifies (c, sigma) without any credential, seals it under the
 Part of the anonymous feedback system (anon-fb). See the architecture and
 crypto protocol spec for the design; decision numbers (D1-D27) refer to it.
 
+## Rules
 
-    ## Rules
+- The route takes no token and no cookie. Never add request logging here:
+  no IP, user agent or timestamp per request. The service logs nothing about a
+  request, not even a failure, and net/http's error log is discarded.
+- Exact size checks before parsing; bodies are capped with http.MaxBytesReader.
+- It owns no schema and runs no migrations. tally-worker owns `submissions`
+  and grants `submit_svc` only INSERT on `staging` and SELECT on `round_keys`;
+  the rounds migration grants SELECT on `rounds.rounds`.
 
-    - The route takes no token and no cookie. Never add request logging here:
-      no IP, user agent or timestamp per request.
-    - Exact size checks before parsing; bodies are capped with http.MaxBytesReader.
+## API
 
+`POST /api/submit/v1/rounds/{rid}/feedback` with `{c, sigma}`, described in
+anon-fb-protocol's `api/openapi.yaml`. The checks run in the spec's order, and
+nothing is stored unless all pass:
+
+| Step | Check | Refusal |
+| --- | --- | --- |
+| 0 | `rid` is a canonical UUID; the body is strict JSON of at most 64,000 bytes, as Caddy's `max_size 64KB` | 400 `bad_request`, 413 `invalid_size` |
+| 1 | The round is open: state `open` and `opens_at` ≤ now < `closes_at` by the database clock | 409 `round_not_open` |
+| 2 | \|c\| = 3683 bytes and \|σ\| = 32(\|R\| + 2) | 400 `invalid_size` |
+| 3 | The header names this version, suite, round and H(pk_E) | 400 `invalid_header` |
+| 4 | σ verifies over R with the link scope of `rid`; the tag is thrown away | 400 `invalid_signature` |
+| 5 | The round key k_eph is still there, and opens under k_M | 409 `round_not_open` |
+| 6, 7 | The record c ‖ σ, sealed under k_eph with AAD `rid ‖ rec_id`, is staged with its keyed digest e | 409 `duplicate`, or 409 `round_not_open` if the round closed meanwhile |
+
+The answer is 202 with the receipt d = SHA3-256("apocm/digest/v1" ‖ c ‖ σ).
+`GET /healthz` answers 204.
+
+A staged row has no time column and a random UUIDv4 `rec_id` (SR9). The
+foreign key from `staging` to `round_keys` settles a submission that races the
+close: tally-worker's lock on the key row waits for inserts in flight, and
+every insert after the key is deleted fails.
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| `cmd/anon-fb-submission` | Reads the configuration and k_M, serves the route |
+| `internal/api` | The handler, over a small `Store` interface |
+| `internal/store` | The PostgreSQL queries behind `Store` |
+| `internal/config` | The environment variables below |
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `ADDR` | `:8080` | Listen address |
+| `DB_HOST` | `postgres` | Database host (port 5432) |
+| `DB_NAME` | `apocm` | Database name |
+| `DB_USER` | required | The `submit_svc` role |
+| `DB_PASSWORD_FILE` | required | Docker secret file with that role's password |
+| `K_M_FILE` | `/run/secrets/k_m` | k_M, 32 raw bytes, shared with tally-worker only (D11) |
 
 ## Development
 
