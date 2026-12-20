@@ -25,7 +25,7 @@ nothing is stored unless all pass:
 
 | Step | Check | Refusal |
 | --- | --- | --- |
-| 0 | `rid` is a canonical UUID; the body is strict JSON of at most 64,000 bytes, as Caddy's `max_size 64KB` | 400 `bad_request`, 413 `invalid_size` |
+| 0 | `rid` is a canonical UUID; the body is strict JSON of at most `SUBMIT_MAX_BYTES` bytes, the same limit as Caddy's `max_size` | 400 `bad_request`, 413 `invalid_size` |
 | 1 | The round is open: state `open` and `opens_at` ≤ now < `closes_at` by the database clock | 409 `round_not_open` |
 | 2 | \|c\| = 3683 bytes and \|σ\| = 32(\|R\| + 2) | 400 `invalid_size` |
 | 3 | The header names this version, suite, round and H(pk_E) | 400 `invalid_header` |
@@ -60,6 +60,15 @@ every insert after the key is deleted fails.
 | `DB_USER` | required | The `submit_svc` role |
 | `DB_PASSWORD_FILE` | required | Docker secret file with that role's password |
 | `K_M_FILE` | `/run/secrets/k_m` | k_M, 32 raw bytes, shared with tally-worker only (D11) |
+| `SUBMIT_MAX_BYTES` | `64000` | The largest request body; from 5443 to 218351 bytes |
+
+`SUBMIT_MAX_BYTES` must be the value Caddy's `max_size` and round-service use:
+the Compose file sets it once for all three. A submission over a ring of n
+members is `protocol.SubmitRequestSize(n)` bytes, so 64000 fits rings of up to
+1382 members. The service refuses to start with a limit below a 10-member ring
+(the smallest legal round) or above a 5000-member ring (round-service's ceiling
+for `R_MAX`). round-service refuses to start if the limit is too small for its
+`R_MAX`.
 
 ## Development
 
